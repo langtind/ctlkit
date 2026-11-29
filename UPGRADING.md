@@ -11,6 +11,14 @@ go test -race ./... && go vet ./...
 
 Then go through the versions between the old and the new below, and replace the tool's own code with what ctlkit has. Run `refresh` twice against the real service afterwards if the login code was touched.
 
+## v0.11.0
+
+| New | Replaces in a tool |
+| --- | --- |
+| `session.MoveCommand` and `session.ReceiveCommand`: `login move` and `login receive` | Logging in again on a server, or copying a stored login there, which a service that rotates refresh tokens ends on both machines. Add both to the table next to `login`, and teach `<program> login move \| ssh <host> <program> login receive` in the README and the skill. A tool's own `login` stays as it is |
+| `Manager.Move` and `Manager.Receive` | Nothing. They are what the two commands run, under the renew lock, for a tool that needs a command of its own |
+| `ctltest.Contract` checks that `login move` and `login receive` come together, and runs `login receive` with lines it must refuse | Nothing. Give `Contract` a program with a store of its own, as the template does |
+
 ## v0.10.0
 
 | New | Replaces in a tool |

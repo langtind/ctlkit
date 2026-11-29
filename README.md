@@ -40,7 +40,7 @@ That gives `petctl pets`, `petctl pets --json --fields id,name`, `petctl pets --
 | `ctlkit` | `Program`, the command table, `Call`, error kinds, `CheckID`, `Quote` |
 | `ctlkit/httpx` | `Do`, which turns an HTTP status into an error kind and never retries. `BrowserCookies` and `CookieCatcher` for a login that lives in cookies. `Form` for a multipart body with JSON and files |
 | `ctlkit/keystore` | One secret in the system keyring or an encrypted file, per profile, and `Memory` for tests |
-| `ctlkit/session` | A login that renews itself: access token, refresh token, `Extra` for what else it has, and renewal under a lock |
+| `ctlkit/session` | A login that renews itself: access token, refresh token, `Extra` for what else it has, and renewal under a lock. `login move` and `login receive`, which take it to another machine |
 | `ctlkit/ctltest` | `Contract`, which holds a tool to the conventions, `NewFake`, a service that does not exist, and the checks every tool runs |
 
 ## What a tool gets
@@ -77,6 +77,15 @@ In a container, log in once with a terminal attached, and let cron do the rest:
 docker exec -it <container> <program> login
 ```
 
+Or move a login that is on a desktop already. It goes through the pipe only, never onto a screen or into a file, and is removed on the desktop once it is sent:
+
+```bash
+ssh <host> docker exec <container> <program> status                         # check first: no login there yet
+<program> login move | ssh <host> docker exec -i <container> <program> login receive
+```
+
+Each side takes its own `--profile`. `login receive --replace` replaces a login that is there already. When receiving fails, the login is on neither machine: log in again where it is needed.
+
 Never copy a login from another machine. A service that rotates its refresh tokens ends the login on both when the copy renews.
 
 ## Profiles
@@ -91,7 +100,7 @@ func TestContract(t *testing.T) {
 }
 ```
 
-`Contract` checks the table, help for every command, the schema, that every advertised flag is accepted and no other, that a changing command takes `--dry-run` and `--yes`, the JSON error document, and that every command in the docs exists.
+`Contract` checks the table, help for every command, the schema, that every advertised flag is accepted and no other, that a changing command takes `--dry-run` and `--yes`, the JSON error document, that `login move` and `login receive` come together and that `login receive` refuses what is not a login, and that every command in the docs exists.
 
 ## Develop
 

@@ -15,6 +15,7 @@ import (
 	"github.com/langtind/ctlkit"
 	"github.com/langtind/ctlkit/ctltest"
 	"github.com/langtind/ctlkit/keystore"
+	"github.com/langtind/ctlkit/session"
 )
 
 type pet struct {
@@ -37,6 +38,7 @@ func sample() *ctlkit.Program {
 		}
 		return ""
 	}
+	login := &session.Manager{Store: &keystore.Memory{}}
 	p.Commands = []ctlkit.Command{
 		{
 			Name:    "login",
@@ -51,6 +53,8 @@ func sample() *ctlkit.Program {
 				return nil
 			},
 		},
+		session.MoveCommand(login, "petctl"),
+		session.ReceiveCommand(login, "petctl"),
 		{
 			Name:    "pets",
 			Summary: "List the pets",
@@ -137,7 +141,8 @@ var errAsleep = errors.New("the pet is asleep")
 func TestContract(t *testing.T) {
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "SKILL.md")
-	text := "```bash\npetctl pets --kind dog --json\npetctl --profile ola pets --json\nop read op://v/i/p | petctl login --password-stdin\npetctl pet rename <id> Rex --dry-run\n```\n"
+	text := "```bash\npetctl pets --kind dog --json\npetctl --profile ola pets --json\nop read op://v/i/p | petctl login --password-stdin\npetctl pet rename <id> Rex --dry-run\n" +
+		"petctl login move | ssh server petctl --profile ola login receive --replace\n```\n"
 	if err := os.WriteFile(doc, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +317,22 @@ func TestFlagsMayComeBeforeOrAfterTheArguments(t *testing.T) {
 		if code, _, stderr := ctltest.Run(sample(), "", args...); code != 0 {
 			t.Errorf("%v: exit = %d, stderr = %q", args, code, stderr)
 		}
+	}
+}
+
+// login and its subcommands live side by side: two words that name a
+// command are looked up before one.
+func TestLoginAndLoginMoveLiveSideBySide(t *testing.T) {
+	if code, stdout, _ := ctltest.Run(sample(), "hunter2\n", "login", "--password-stdin"); code != 0 || stdout != "Stored 7 characters.\n" {
+		t.Errorf("login: exit = %d, stdout = %q", code, stdout)
+	}
+	for _, args := range [][]string{{"help", "login", "move"}, {"login", "move", "--help"}} {
+		if _, stdout, _ := ctltest.Run(sample(), "", args...); !strings.HasPrefix(stdout, "petctl login move - ") {
+			t.Errorf("%v: %q", args, stdout)
+		}
+	}
+	if code, _, stderr := ctltest.Run(sample(), "", "login", "moves"); code != 2 || !strings.Contains(stderr, `unexpected argument "moves"`) {
+		t.Errorf("login moves: exit = %d, stderr = %q", code, stderr)
 	}
 }
 

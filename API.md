@@ -120,7 +120,16 @@ token, err := login.Token(ctx)            // renews first when it is about to ru
 token, err = login.Refresh(ctx, stale)    // after the service answered 401 to stale
 s, err := login.Load()                    // without renewing, for status
 login.Clear()
+
+p.Commands = []ctlkit.Command{
+	{Name: "login", ...},
+	session.MoveCommand(login, "petctl"),      // "login move": the login out on stdout as one line, then removed here
+	session.ReceiveCommand(login, "petctl"),   // "login receive": stores that line from stdin. --replace, --json
+	...
+}
 ```
+
+`login move | ssh <host> petctl login receive` takes a login to another machine, such as a container on a server, without logging in again and without the login on a screen. `login.Move(ctx, w, program)` and `replaced, err := login.Receive(ctx, line, program, replace)` are what the two commands run, both under the renew lock. The line is `{"ctlkit":"login/1","program":"petctl","session":"<the stored value>"}`, so a login of any shape moves as it is. Receive refuses another program and anything else as a usage error that repeats none of it, and a stored login as a conflict unless `replace` is true.
 
 `keystore.Keyring` decides at each call where the secret goes: the system keyring, or an encrypted file when `CTLKIT_KEYSTORE=file` or `CTLKIT_KEYSTORE_DIR` is set, under the profile from `--profile` or `<PROGRAM>_PROFILE`. A tool needs no code for either. `keystore.PrivateDir(dir)` makes a directory 0700, and refuses one that others can write to. An account name is a plain word such as `token`: no `/`, `\`, `..`, leading `.` or NUL. `keystore.Shared(program, account)` is the same store for every profile, for a key that all users share. `keystore.Describe(program)` says where the login is kept and `keystore.CurrentProfile(program)` which profile is in use, for `login` and `status`. `session.LockFile` puts the lock in the store's directory when it is a file store.
 

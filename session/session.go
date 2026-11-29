@@ -7,6 +7,10 @@
 // out a new refresh token on every renewal accepts the old one only once,
 // so two runs that renewed at the same moment would log each other out.
 // Manager renews under a lock file for that reason.
+//
+// For the same reason a login lives on one machine only. Manager.Move and
+// Manager.Receive take it from one machine to another through a pipe, and
+// MoveCommand and ReceiveCommand are the two commands that run them.
 package session
 
 import (
@@ -152,7 +156,7 @@ func (m *Manager) Refresh(ctx context.Context, stale string) (string, error) {
 func (m *Manager) renew(ctx context.Context, stale string, force bool) (string, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("renew the login: %w", err)
 	}
 	defer unlock()
 
@@ -213,30 +217,33 @@ const (
 // that dies, even by SIGKILL, lets it go at once, and no clock decides when
 // a lock is stale. The file itself is never removed: removing it would let
 // a waiting run lock a file that the next run no longer sees.
+//
+// Renewing, moving and receiving a login all hold it. The caller says in its
+// error which of them it was doing.
 func (m *Manager) lock(ctx context.Context) (func(), error) {
 	if m.LockPath == "" {
 		return func() {}, nil
 	}
 	if err := keystore.PrivateDir(filepath.Dir(m.LockPath)); err != nil {
-		return nil, fmt.Errorf("renew the login: %w", err)
+		return nil, err
 	}
 	file, err := os.OpenFile(m.LockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("renew the login: %w", err)
+		return nil, err
 	}
 	deadline := time.Now().Add(lockWait)
 	for {
 		held, err := tryLock(file)
 		if err != nil {
 			_ = file.Close()
-			return nil, fmt.Errorf("renew the login: lock %s: %w", m.LockPath, err)
+			return nil, fmt.Errorf("lock %s: %w", m.LockPath, err)
 		}
 		if held {
 			return func() { _ = unlock(file); _ = file.Close() }, nil
 		}
 		if time.Now().After(deadline) {
 			_ = file.Close()
-			return nil, ctlkit.Errorf(ctlkit.KindUnavailable, "renew the login: another run has held %s for too long", m.LockPath)
+			return nil, ctlkit.Errorf(ctlkit.KindUnavailable, "another run has held %s for too long", m.LockPath)
 		}
 		select {
 		case <-ctx.Done():

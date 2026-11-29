@@ -85,8 +85,10 @@ var (
 
 // Contract checks everything the tools share. build returns a new program
 // for each run. It must work with no login, no config and no network, since
-// no check gets as far as calling a service. docs are Markdown files whose
-// code blocks teach commands, such as the skill and the README.
+// no check gets as far as calling a service. Give it a store of its own, as
+// the template's tests do: login receive is run, with lines it must refuse.
+// docs are Markdown files whose code blocks teach commands, such as the
+// skill and the README.
 func Contract(t *testing.T, build func() *ctlkit.Program, docs ...string) {
 	t.Helper()
 	name := build().Name
@@ -296,6 +298,34 @@ func Contract(t *testing.T, build func() *ctlkit.Program, docs ...string) {
 			t.Errorf("SKILL.md was not replaced by a skill named %s: %v\n%.200s", name, err, got)
 		}
 	})
+
+	// A login is moved from one machine to another, never copied, and a
+	// move needs both ends. Receive is only given lines it must refuse
+	// before it looks at the store, so no check reads or writes a login.
+	inTable := func(name string) bool {
+		return slices.ContainsFunc(table, func(cmd ctlkit.Command) bool { return cmd.Name == name })
+	}
+	t.Run("login move and login receive come together", func(t *testing.T) {
+		if inTable("login move") != inTable("login receive") {
+			t.Error("a tool that has one of login move and login receive needs the other: add both with session.MoveCommand and session.ReceiveCommand")
+		}
+	})
+	if inTable("login receive") {
+		t.Run("login receive refuses what is not a login, and never shows it", func(t *testing.T) {
+			const marker = "ctltest-not-a-login-5e1f"
+			for _, stdin := range []string{
+				"",
+				marker + "\n",
+				`{"ctlkit":"login/1","program":"` + name + `-elsewhere","session":"` + marker + `"}` + "\n",
+				`{"ctlkit":"login/1","program":"` + name + `","session":""}` + "\n",
+			} {
+				code, stdout, stderr := Run(build(), stdin, "login", "receive")
+				if code != 2 || stdout != "" || strings.Contains(stderr, marker) {
+					t.Errorf("login receive with %q: exit = %d, stdout = %q, stderr = %q", stdin, code, stdout, stderr)
+				}
+			}
+		})
+	}
 
 	// The skill and the README teach commands. This holds them to the
 	// table, so a renamed command or flag cannot leave either one teaching

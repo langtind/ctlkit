@@ -177,6 +177,12 @@ security find-generic-password -s tmplctl -a token -w \
   | sed 's/^go-keyring-base64://' | base64 -d | jq -r .refreshToken | shasum | cut -c1-10
 ```
 
+Move a login to another machine without seeing it. Its stdout is the login, so never run `login move` on its own, only as the first half of this pipe:
+
+```bash
+tmplctl login move | ssh <host> tmplctl login receive
+```
+
 Use a token in a one-off request without printing it:
 
 ```bash
@@ -209,7 +215,7 @@ BankID, ID-porten, Feide and other single sign-ons cannot be done by a tool. The
 5. Find which cookies a request needs and which ones renew: `scripts/cookie-matrix state.json <cookie-host> <url>`. It prints names and statuses only. Run it once at once and once after the access token has run out, since a renewal shows only then.
 6. Read them into the keyring: `<tool> login --state-stdin < state.json`, and delete `state.json`.
 
-Do not wait for `playwright-cli close` to return: it has been seen to hang. Run it in the background or leave the browser to the user. Never copy a stored login from one machine to another yourself. Give the user the commands to log in there.
+Do not wait for `playwright-cli close` to return: it has been seen to hang. Run it in the background or leave the browser to the user. Never copy a stored login from one machine to another yourself. Give the user the commands to log in there, or to move the login with `login move`.
 
 When the renewal is found, send only what it needs. A service that renews on any request hands out a new access token only when the one it was sent no longer works, so a renewal that carries the stored access token does nothing. `ctltest.RefreshRenewsEveryTime` checks this against the fake, and `refresh` twice in a row checks it against the real service. Run both again after every change to the login code.
 
@@ -322,3 +328,5 @@ If a service truly has no way to renew a login, write that in `reference/README.
 **A Django site logs in with a CSRF pair and a session id that never renews (odactl, 2026-11).** Oda's web client posts `{"username","password"}` to `/api/v1/user/login/`. The login wants the `csrftoken` cookie, fetched by any GET first, and the same value in `X-CSRFToken`. The answer sets `sessionid`, which alone opens every read, from curl too. It lasts 30 days, and no request sets it again, not even the client's own `/user/refresh/`. Look for that pair on any Django site before reaching for a browser. Store the session id as an access token with its expiry and no refresh token, drop `refresh`, and let `status` say when it runs out. `httpx.CookieCatcher` sends nothing back and forgets `Max-Age`, so the login needs a small jar of its own that does both.
 
 **A total and its lines can disagree on purpose (odactl, 2026-11).** Oda prices each line before its sale and takes the sale off in a line of its own, "39,90 kr: Melkesjokolade". Check that lines plus extras equal the total for every order of a year, and move such a discount onto the line it names, or every unit price is wrong. A grep with a large `{0,N}` repeat over a bundle fails in ugrep with "exceeds complexity limits"; read the chunk in Python instead.
+
+**A rotating refresh token means move, never copy (coopctl, remactl, 2026-11).** Coop and REMA hand out a new refresh token at every renewal and end the whole login when an old one is used again. A login copied to a server dies the first time either copy renews, on both machines, and logging in again on a server without a browser is awkward. From ctlkit v0.11.0 a tool moves it: `coopctl login move | ssh <host> docker exec -i <container> coopctl login receive`. The line goes through the pipe only, under the renew lock on both ends, and the desktop removes its login once the line is written. A pipe has no answer, so the desktop cannot tell whether the other end stored it: run `status` there first, since a login that fails to arrive is on neither machine. The same commands move a login that does not renew, such as odactl's session id, unchanged.
