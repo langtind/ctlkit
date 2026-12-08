@@ -331,6 +331,47 @@ func TestReceiveKeepsAStoredLoginUnlessToldToReplaceIt(t *testing.T) {
 	}
 }
 
+func TestReceiveReplacesAStoredLoginThatHasEnded(t *testing.T) {
+	keyringEnv(t)
+	ran := Session{AccessToken: "ran out", AccessExpires: now.Add(-time.Hour), RefreshToken: "refused"}
+	for _, tc := range []struct {
+		name     string
+		stored   Session
+		renew    error
+		replaced bool
+	}{
+		{"the service refuses to renew it", ran, ctlkit.Authf("invalid_grant"), true},
+		{"it has no refresh token", Session{AccessToken: "ran out", AccessExpires: now.Add(-time.Hour)}, nil, true},
+		{"its refresh token ran out", Session{AccessToken: "ran out", AccessExpires: now.Add(-time.Hour), RefreshToken: "old", RefreshExpires: now.Add(-time.Minute)}, nil, true},
+		{"the service cannot be reached", ran, ctlkit.Errorf(ctlkit.KindUnavailable, "no network"), false},
+	} {
+		m, store := storeWith(t, tc.stored)
+		m.Now = func() time.Time { return now }
+		m.Renew = func(context.Context, string) (Session, error) { return Session{}, tc.renew }
+		before := store.Secret
+		code, stdout, stderr := run(mover(m), movedLine(t, "petctl", "new"), "login", "receive")
+		s, _ := m.Load()
+		if tc.replaced && (code != 0 || s.AccessToken != "new" || !strings.Contains(stdout, "It replaced the login")) {
+			t.Errorf("%s: exit = %d, stdout = %q, stderr = %q, stored = %+v", tc.name, code, stdout, stderr, s)
+		}
+		if !tc.replaced && (code != 5 || store.Secret != before) {
+			t.Errorf("%s: exit = %d, stderr = %q, the stored login was replaced", tc.name, code, stderr)
+		}
+	}
+
+	// A stored login the service still renews is kept, and so is the
+	// renewal, since a rotating service ended the refresh token it replaced.
+	m, _ := storeWith(t, ran)
+	m.Now = func() time.Time { return now }
+	m.Renew = func(context.Context, string) (Session, error) {
+		return Session{AccessToken: "renewed", AccessExpires: now.Add(time.Hour), RefreshToken: "rotated"}, nil
+	}
+	code, _, _ := run(mover(m), movedLine(t, "petctl", "new"), "login", "receive")
+	if s, _ := m.Load(); code != 5 || s.AccessToken != "renewed" || s.RefreshToken != "rotated" {
+		t.Errorf("alive: exit = %d, stored = %+v", code, s)
+	}
+}
+
 func TestMoveWithoutALoginIsNotLoggedIn(t *testing.T) {
 	keyringEnv(t)
 	m, _ := storeWith(t, Session{})

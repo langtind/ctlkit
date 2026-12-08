@@ -98,8 +98,10 @@ func writeAll(w io.Writer, data []byte) error {
 // What is not such a line, or is one for another program, is refused as a
 // usage error, and no error repeats any of it. A login stored here already
 // is kept, and the one that came in refused as a conflict, unless replace is
-// true. replaced says whether a stored login was replaced. It holds the
-// renew lock while it looks and stores.
+// true or the stored login has ended. The login that came in is already gone
+// from the other machine, so a stored login that can no longer be used is
+// not worth losing it for. replaced says whether a stored login was
+// replaced. It holds the renew lock while it looks and stores.
 func (m *Manager) Receive(ctx context.Context, line []byte, program string, replace bool) (replaced bool, err error) {
 	raw, err := readMoved(line, program)
 	if err != nil {
@@ -117,7 +119,7 @@ func (m *Manager) Receive(ctx context.Context, line []byte, program string, repl
 	case err != nil:
 		return false, ctlkit.Errorf(ctlkit.KindOf(err), "read the login stored here: %w. The login that came in was not stored", err).
 			WithHint("%s", lostHint(program))
-	case !replace:
+	case !replace && !m.ended(ctx, old):
 		return false, ctlkit.Errorf(ctlkit.KindConflict, "a login is stored here already, and is kept. The one that came in was not stored").
 			WithHint(`pass --replace to replace a stored login, and run "%s status" here before a move. %s`, program, lostHint(program))
 	default:
@@ -127,6 +129,43 @@ func (m *Manager) Receive(ctx context.Context, line []byte, program string, repl
 		return false, ctlkit.Errorf(ctlkit.KindOf(err), "store the login: %w", err).WithHint("%s", lostHint(program))
 	}
 	return replaced, nil
+}
+
+// ended reports whether a stored login can no longer be used: its access
+// token has run out and the service said no to renewing it, or there is
+// nothing to renew it with. A renewal that fails for another reason says
+// nothing about the login, which then counts as alive. A renewal that works
+// is stored, since a service that rotates refresh tokens has ended the old
+// one. The caller holds the renew lock.
+func (m *Manager) ended(ctx context.Context, raw string) bool {
+	var s Session
+	if !strings.HasPrefix(raw, "{") || json.Unmarshal([]byte(raw), &s) != nil || s.AccessToken == "" {
+		// A bare token from an older version: nothing says when it ends.
+		return false
+	}
+	if m.fresh(s) {
+		return false
+	}
+	if (m.Renew == nil && m.RenewFrom == nil) || s.RefreshToken == "" {
+		return true
+	}
+	if !s.RefreshExpires.IsZero() && !m.now().Before(s.RefreshExpires) {
+		return true
+	}
+	var renewed Session
+	var err error
+	if m.RenewFrom != nil {
+		renewed, err = m.RenewFrom(ctx, s)
+	} else {
+		renewed, err = m.Renew(ctx, s.RefreshToken)
+	}
+	if err != nil {
+		return ctlkit.KindOf(err) == ctlkit.KindAuth
+	}
+	if renewed.AccessToken != "" && renewed.RefreshToken != "" {
+		_ = m.Save(renewed)
+	}
+	return false
 }
 
 // readMoved checks a line from Move and returns the login in it. No error
@@ -240,7 +279,7 @@ func ReceiveCommand(m *Manager, program string) ctlkit.Command {
 
   ` + pipe + `
 
-It refuses to read from a terminal, and refuses a line for another program or anything else without showing what it read. A login stored here already is kept unless --replace is given. The machine the login came from removed it once it was sent, so when receiving fails, log in again.`,
+It refuses to read from a terminal, and refuses a line for another program or anything else without showing what it read. A login stored here already is kept unless --replace is given, or it has ended: its access token has run out and the service refuses to renew it. The machine the login came from removed it once it was sent, so when receiving fails, log in again.`,
 		Flags: []ctlkit.Flag{
 			{Name: "replace", Kind: ctlkit.Bool, Help: "replace a login that is stored here already"},
 			ctlkit.JSONFlag,
